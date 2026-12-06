@@ -101,7 +101,7 @@ export function parseWdaDiagnosticArgs(args = process.argv.slice(2)) {
   return options;
 }
 
-export function parseAppiumWdaLog(text, maxLines = 50) {
+function parseAppiumWdaLogInternal(text, maxLines = 50) {
   const lines = String(text || "").split(/\r?\n/);
   const proxiedWdaUrls = new Set();
   const serverUrlsFromLog = new Set();
@@ -148,13 +148,21 @@ export function parseAppiumWdaLog(text, maxLines = 50) {
     }
   }
 
+  const rawDerivedDataPaths = [...derivedDataPaths];
   return {
-    proxiedWdaUrls: [...proxiedWdaUrls],
-    serverUrlsFromLog: [...serverUrlsFromLog],
-    derivedDataPaths: [...derivedDataPaths],
-    failureSignals,
-    matchedLines: matchedLines.slice(-maxLines),
+    rawDerivedDataPaths,
+    report: {
+      proxiedWdaUrls: [...proxiedWdaUrls],
+      serverUrlsFromLog: [...serverUrlsFromLog],
+      derivedDataPaths: rawDerivedDataPaths.map((item) => sanitizeDiagnosticText(item)),
+      failureSignals,
+      matchedLines: matchedLines.slice(-maxLines),
+    },
   };
+}
+
+export function parseAppiumWdaLog(text, maxLines = 50) {
+  return parseAppiumWdaLogInternal(text, maxLines).report;
 }
 
 function collectWdaLogFiles(rootDir, maxDepth = 5) {
@@ -281,10 +289,10 @@ export function inspectDerivedDataWda(derivedDataInput, discoveredPaths = [], ma
   }
 
   return {
-    inspectedRoots: candidateRoots,
-    wdaDirectories: uniqueWdaDirs,
-    logFiles: logFiles.map((item) => item.path),
-    xcresultBundles: xcresultBundles.map((item) => item.path),
+    inspectedRoots: candidateRoots.map((item) => sanitizeDiagnosticText(item)),
+    wdaDirectories: uniqueWdaDirs.map((item) => sanitizeDiagnosticText(item)),
+    logFiles: logFiles.map((item) => sanitizeDiagnosticText(item.path)),
+    xcresultBundles: xcresultBundles.map((item) => sanitizeDiagnosticText(item.path)),
     serverUrlsFromWdaLog: [...serverUrlsFromWdaLog],
     failureSignals,
     latestLogExcerpt,
@@ -403,19 +411,21 @@ export async function collectWdaDiagnostics(options = {}) {
     matchedLines: [],
   };
 
+  let rawDerivedDataPaths = [];
   if (appiumLog && existsSync(appiumLog) && statSync(appiumLog).isFile()) {
     const raw = readFileSync(appiumLog, "utf8");
-    const parsed = parseAppiumWdaLog(raw, maxLines);
+    const parsed = parseAppiumWdaLogInternal(raw, maxLines);
+    rawDerivedDataPaths = parsed.rawDerivedDataPaths;
     appiumLogReport = {
       provided: true,
       exists: true,
-      ...parsed,
+      ...parsed.report,
     };
   }
 
   const derivedDataReport = inspectDerivedDataWda(
     derivedData,
-    appiumLogReport.derivedDataPaths,
+    rawDerivedDataPaths,
     maxLines,
   );
 

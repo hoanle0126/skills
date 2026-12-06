@@ -506,3 +506,45 @@ test("WDA diagnostics helper selects newest log globally, preserves query in sta
   assert.equal(errorPayload.checks.wdaStatus.stdout, "");
   assert.match(errorPayload.checks.wdaStatus.stderr, /WDA crashed/);
 });
+
+test("WDA diagnostics helper sanitizes identifiers in artifact paths across full and summary reports", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "appium-wda-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
+  const pathUuid = "11111111-2222-3333-4444-555555555555";
+  const rootUuid = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+  const wdaRoot = path.join(dir, rootUuid, "DerivedData", "WebDriverAgent-sim");
+  const uuidLogDir = path.join(wdaRoot, "Logs", "Test", pathUuid);
+  mkdirSync(path.join(uuidLogDir, "Run.xcresult"), { recursive: true });
+  writeFileSync(
+    path.join(uuidLogDir, "Session-WebDriverAgentRunner-test.log"),
+    "2026-10-27 ServerURLHere->http://127.0.0.1:8102<-ServerURLHere\n",
+  );
+  const appiumLog = path.join(dir, "appium.log");
+  writeFileSync(appiumLog, `[XCUITest] Using DerivedData at ${wdaRoot.replace(/\\/g, "/")}\n`);
+
+  const report = await collectWdaDiagnostics({ appiumLog, derivedData: path.join(dir, rootUuid, "DerivedData") });
+  assert.equal(report.summary.wdaLogFilesFound, 1);
+  assert.equal(report.summary.xcresultBundlesFound, 1);
+  assert.deepEqual(report.derivedData.serverUrlsFromWdaLog, ["http://127.0.0.1:8102"]);
+  assert.ok(report.derivedData.logFiles[0].includes("<redacted-udid>"));
+  assert.ok(report.derivedData.xcresultBundles[0].includes("<redacted-udid>"));
+  assert.doesNotMatch(JSON.stringify(report), new RegExp(`${pathUuid}|${rootUuid}`, "i"));
+  assert.doesNotMatch(JSON.stringify(summarizeReport(report)), new RegExp(`${pathUuid}|${rootUuid}`, "i"));
+
+  if (!windows) {
+    assert.equal(report.appiumLog.derivedDataPaths.length, 1);
+    assert.ok(report.appiumLog.derivedDataPaths[0].includes("<redacted-udid>"));
+    const previousHome = process.env.HOME;
+    process.env.HOME = dir;
+    try {
+      const discovered = await collectWdaDiagnostics({ appiumLog });
+      assert.equal(discovered.summary.wdaLogFilesFound, 1);
+      assert.deepEqual(discovered.derivedData.serverUrlsFromWdaLog, ["http://127.0.0.1:8102"]);
+      assert.doesNotMatch(JSON.stringify(discovered), new RegExp(`${pathUuid}|${rootUuid}`, "i"));
+      assert.doesNotMatch(JSON.stringify(summarizeReport(discovered)), new RegExp(`${pathUuid}|${rootUuid}`, "i"));
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME;
+      else process.env.HOME = previousHome;
+    }
+  }
+});
