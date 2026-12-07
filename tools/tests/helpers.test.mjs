@@ -12,7 +12,12 @@ import { smokeServer, parseOptions, serverCommand } from "../appium/setup/script
 import { validateRepository } from "../validate-repository.mjs";
 import { commandInvocation, windowsArgument } from "../appium/setup/scripts/windows-command.mjs";
 import { windowsJobScript } from "../appium/setup/scripts/windows-job.mjs";
-import { collectWdaDiagnostics, parseWdaDiagnosticArgs, sanitizeDiagnosticText } from "../appium/troubleshooting/scripts/collect-wda-diagnostics.mjs";
+import {
+  collectWdaDiagnostics,
+  parseAppiumWdaLog,
+  parseWdaDiagnosticArgs,
+  sanitizeDiagnosticText,
+} from "../appium/troubleshooting/scripts/collect-wda-diagnostics.mjs";
 
 const fixture = fileURLToPath(new URL("fixtures/fake-appium.mjs", import.meta.url));
 const windows = process.platform === "win32";
@@ -470,7 +475,7 @@ test("WDA diagnostics helper selects newest log globally, preserves query in sta
     wdaUrl: `http://127.0.0.1:${wdaPort}/?run=1&token=secret123`,
   });
 
-  assert.equal(report.derivedData.logFiles[0], olderDirLog);
+  assert.equal(report.derivedData.logFiles[0], sanitizeDiagnosticText(olderDirLog));
   assert.equal(report.derivedData.failureSignals.signingError, false);
   assert.deepEqual(report.derivedData.serverUrlsFromWdaLog, ["http://127.0.0.1:8101"]);
 
@@ -546,5 +551,50 @@ test("WDA diagnostics helper sanitizes identifiers in artifact paths across full
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;
     }
+  }
+});
+
+test("WDA diagnostics helper discovers quoted DerivedData paths containing spaces", async (t) => {
+  const parsedLog = parseAppiumWdaLog(
+    [
+      'Using DerivedData at "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-test"',
+      "Using DerivedData at '/Volumes/My Volume/job/DerivedData/WebDriverAgent-single'",
+      "Using DerivedData at /DerivedData/WebDriverAgent-root",
+      "Command '/usr/bin/xcodebuild -project WDA.xcodeproj -derivedDataPath /Users/dev/DerivedData/WebDriverAgent-cmd' exited with code 65",
+      'Command \'/usr/bin/xcodebuild -derivedDataPath "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-nested/"\' exited',
+    ].join("\n"),
+  );
+  assert.deepEqual(parsedLog.derivedDataPaths, [
+    "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-test",
+    "/Volumes/My Volume/job/DerivedData/WebDriverAgent-single",
+    "/DerivedData/WebDriverAgent-root",
+    "/Users/dev/DerivedData/WebDriverAgent-cmd",
+    "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-nested",
+  ]);
+
+  const dir = temporary(t);
+  const spacedWdaRoot = path.join(dir, "CI Builds", "job", "DerivedData", "WebDriverAgent-space");
+  const spacedLogDir = path.join(spacedWdaRoot, "Logs", "Test");
+  mkdirSync(spacedLogDir, { recursive: true });
+  const spacedLog = path.join(spacedLogDir, "Session-WebDriverAgentRunner-space.log");
+  writeFileSync(spacedLog, "2026-12-07 ServerURLHere->http://127.0.0.1:8103<-ServerURLHere\n");
+  const appiumLog = path.join(dir, "appium.log");
+  writeFileSync(appiumLog, `[XCUITest] Using DerivedData at "${spacedWdaRoot}"\n`);
+
+  const previousHome = process.env.HOME;
+  const previousUserProfile = process.env.USERPROFILE;
+  process.env.HOME = dir;
+  process.env.USERPROFILE = dir;
+  try {
+    const discovered = await collectWdaDiagnostics({ appiumLog });
+    assert.deepEqual(discovered.appiumLog.derivedDataPaths, [sanitizeDiagnosticText(spacedWdaRoot)]);
+    assert.equal(discovered.summary.wdaLogFilesFound, 1);
+    assert.equal(discovered.derivedData.logFiles[0], sanitizeDiagnosticText(spacedLog));
+    assert.deepEqual(discovered.derivedData.serverUrlsFromWdaLog, ["http://127.0.0.1:8103"]);
+  } finally {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    if (previousUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = previousUserProfile;
   }
 });

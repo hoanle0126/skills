@@ -101,6 +101,114 @@ export function parseWdaDiagnosticArgs(args = process.argv.slice(2)) {
   return options;
 }
 
+const UNQUOTED_PATH_DELIMITERS = new Set([
+  " ",
+  "\t",
+  "\r",
+  "\n",
+  '"',
+  "'",
+  "`",
+  "=",
+  ":",
+  "(",
+  ")",
+  "[",
+  "]",
+  "{",
+  "}",
+  "<",
+  ">",
+  ",",
+  ";",
+]);
+const EMBEDDED_PATH_OR_QUOTE = /[\s=](?:["'`]|[\\/]|[A-Za-z]:[\\/]|(?:~|\.\.?)[\\/]|-[A-Za-z]{2,})/;
+
+function isRootedPathStart(str, index) {
+  const ch = str[index];
+  if (ch === "/") return str[index + 1] !== "/";
+  if ((ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z")) {
+    return str[index + 1] === ":" && (str[index + 2] === "/" || str[index + 2] === "\\");
+  }
+  return false;
+}
+
+function isWdaNameChar(code) {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 45 ||
+    code === 46 ||
+    code === 95
+  );
+}
+
+function extractRootedWdaPath(raw, isQuoted) {
+  if (!isRootedPathStart(raw, 0)) return null;
+  const embeddedIdx = isQuoted ? raw.search(EMBEDDED_PATH_OR_QUOTE) : -1;
+  let searchFrom = 1;
+  while (searchFrom < raw.length) {
+    const ddIdx = raw.indexOf("DerivedData", searchFrom);
+    if (ddIdx === -1) return null;
+    if (embeddedIdx !== -1 && embeddedIdx < ddIdx) return null;
+    const prev = raw[ddIdx - 1];
+    const afterDd = ddIdx + 11;
+    const sep = raw[afterDd];
+    if (
+      (prev === "/" || prev === "\\") &&
+      (sep === "/" || sep === "\\") &&
+      raw.startsWith("WebDriverAgent-", afterDd + 1)
+    ) {
+      const nameStart = afterDd + 16;
+      let nameEnd = nameStart;
+      while (nameEnd < raw.length && isWdaNameChar(raw.charCodeAt(nameEnd))) nameEnd += 1;
+      let cleanEnd = nameEnd;
+      while (cleanEnd > nameStart && raw.charCodeAt(cleanEnd - 1) === 46) cleanEnd -= 1;
+      if (
+        cleanEnd > nameStart &&
+        (!isQuoted || nameEnd === raw.length || raw[nameEnd] === "/" || raw[nameEnd] === "\\")
+      ) {
+        return raw.slice(0, cleanEnd);
+      }
+    }
+    searchFrom = afterDd;
+  }
+  return null;
+}
+
+function extractDerivedDataPaths(line) {
+  if (!line.includes("DerivedData") || !line.includes("WebDriverAgent-")) return [];
+  const paths = [];
+  let i = 0;
+  while (i < line.length) {
+    const ch = line[i];
+    if (ch === '"' || ch === "'") {
+      const closeIdx = line.indexOf(ch, i + 1);
+      if (closeIdx !== -1) {
+        const candidate = extractRootedWdaPath(line.slice(i + 1, closeIdx), true);
+        if (candidate) {
+          paths.push(candidate);
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if ((i === 0 || UNQUOTED_PATH_DELIMITERS.has(line[i - 1])) && isRootedPathStart(line, i)) {
+      let end = i + (ch === "/" ? 1 : 3);
+      while (end < line.length && !UNQUOTED_PATH_DELIMITERS.has(line[end])) end += 1;
+      const candidate = extractRootedWdaPath(line.slice(i, end), false);
+      if (candidate) paths.push(candidate);
+      i = end;
+      continue;
+    }
+    i += 1;
+  }
+  return paths;
+}
+
 function parseAppiumWdaLogInternal(text, maxLines = 50) {
   const lines = String(text || "").split(/\r?\n/);
   const proxiedWdaUrls = new Set();
@@ -129,8 +237,8 @@ function parseAppiumWdaLogInternal(text, maxLines = 50) {
       serverUrlsFromLog.add(sanitizeUrl(match[1]));
     }
 
-    for (const match of line.matchAll(/(\/[^\s"']*\/DerivedData\/WebDriverAgent-[A-Za-z0-9_.-]+)/g)) {
-      derivedDataPaths.add(match[1]);
+    for (const derivedPath of extractDerivedDataPaths(line)) {
+      derivedDataPaths.add(derivedPath);
     }
 
     if (/Signing for .* requires a development team|No profiles for .* were found|ApplicationVerificationFailed|unable to find usable provisioning profile|Code Signing Error/i.test(line)) {
