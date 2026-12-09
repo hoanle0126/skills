@@ -101,7 +101,7 @@ export function parseWdaDiagnosticArgs(args = process.argv.slice(2)) {
   return options;
 }
 
-const UNQUOTED_PATH_DELIMITERS = new Set([
+const UNQUOTED_PATH_START_DELIMITERS = new Set([
   " ",
   "\t",
   "\r",
@@ -121,6 +121,20 @@ const UNQUOTED_PATH_DELIMITERS = new Set([
   ">",
   ",",
   ";",
+]);
+const UNQUOTED_PATH_END_DELIMITERS = new Set([
+  " ",
+  "\t",
+  "\r",
+  "\n",
+  '"',
+  "'",
+  "`",
+  ":",
+  ",",
+  ";",
+  "<",
+  ">",
 ]);
 const EMBEDDED_PATH_OR_QUOTE = /[\s=](?:["'`]|[\\/]|[A-Za-z]:[\\/]|(?:~|\.\.?)[\\/]|-[A-Za-z]{2,})/;
 
@@ -196,9 +210,9 @@ function extractDerivedDataPaths(line) {
       i += 1;
       continue;
     }
-    if ((i === 0 || UNQUOTED_PATH_DELIMITERS.has(line[i - 1])) && isRootedPathStart(line, i)) {
+    if ((i === 0 || UNQUOTED_PATH_START_DELIMITERS.has(line[i - 1])) && isRootedPathStart(line, i)) {
       let end = i + (ch === "/" ? 1 : 3);
-      while (end < line.length && !UNQUOTED_PATH_DELIMITERS.has(line[end])) end += 1;
+      while (end < line.length && !UNQUOTED_PATH_END_DELIMITERS.has(line[end])) end += 1;
       const candidate = extractRootedWdaPath(line.slice(i, end), false);
       if (candidate) paths.push(candidate);
       i = end;

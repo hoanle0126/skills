@@ -560,6 +560,8 @@ test("WDA diagnostics helper discovers quoted DerivedData paths containing space
       'Using DerivedData at "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-test"',
       "Using DerivedData at '/Volumes/My Volume/job/DerivedData/WebDriverAgent-single'",
       "Using DerivedData at /DerivedData/WebDriverAgent-root",
+      "Using DerivedData at /Volumes/CI/workspace/ios[release]/DerivedData/WebDriverAgent-bracket",
+      "Using DerivedData at (/Volumes/CI/workspace/ios(1)/DerivedData/WebDriverAgent-paren)",
       "Command '/usr/bin/xcodebuild -project WDA.xcodeproj -derivedDataPath /Users/dev/DerivedData/WebDriverAgent-cmd' exited with code 65",
       'Command \'/usr/bin/xcodebuild -derivedDataPath "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-nested/"\' exited',
     ].join("\n"),
@@ -568,6 +570,8 @@ test("WDA diagnostics helper discovers quoted DerivedData paths containing space
     "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-test",
     "/Volumes/My Volume/job/DerivedData/WebDriverAgent-single",
     "/DerivedData/WebDriverAgent-root",
+    "/Volumes/CI/workspace/ios[release]/DerivedData/WebDriverAgent-bracket",
+    "/Volumes/CI/workspace/ios(1)/DerivedData/WebDriverAgent-paren",
     "/Users/dev/DerivedData/WebDriverAgent-cmd",
     "/Volumes/CI Builds/job/DerivedData/WebDriverAgent-nested",
   ]);
